@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { planId, discountCode, trx: rawTrx, phone: rawPhone } = await request.json();
+    const { planId, discountCode, trx: rawTrx, phone: rawPhone, mac } = await request.json();
     const trx = String(rawTrx || '').replace(/\s/g, '').toUpperCase();
     const phone = String(rawPhone || '').replace(/\s/g, '');
 
@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const payment = await createPayment(planId, discountCode, due > 0 ? { trx, phone } : {});
+    const payment = await createPayment(planId, discountCode, due > 0 ? { trx, phone, mac } : { mac });
 
     return NextResponse.json({
       paymentId: payment.id,

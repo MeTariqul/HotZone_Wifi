@@ -264,6 +264,11 @@ while true; do
         sync_vouchers
         last_voucher_sync=$now
     fi
+    # connect subscribers who are waiting on the login page
+    if [ -x /usr/bin/hotspot-autologin ] && [ $((now - ${last_autologin:-0})) -ge 5 ]; then
+        /usr/bin/hotspot-autologin || log "Could not check subscribers"
+        last_autologin=$now
+    fi
     # personal Wi-Fi passwords, once switched on with "hotspot-passwords setup"
     if [ "$(uci -q get hotspot.main.wifi_passwords)" = "1" ] && [ $((now - ${last_password_sync:-0})) -ge 15 ]; then
         /usr/bin/hotspot-passwords || log "Could not update Wi-Fi passwords"

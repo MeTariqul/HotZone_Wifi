@@ -105,7 +105,8 @@ function SuccessContent() {
                   <Spinner />
                   <h1 className="text-xl font-bold">Waiting for approval</h1>
                   <p className="text-sm text-slate-400">
-                    Keep this page open. Your code appears here once the owner has checked your payment.
+                    Keep this page open. Your code appears here once the owner has checked your payment, and if you
+                    bought on the hotspot Wi-Fi your internet starts by itself.
                   </p>
                   <p className="text-xs text-slate-500 break-all">Order {order}</p>
                 </>

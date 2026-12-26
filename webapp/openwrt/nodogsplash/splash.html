@@ -119,6 +119,7 @@ button:active { filter: brightness(.95); }
   align-items: baseline;
   gap: 8px;
 }
+a.plan { text-decoration: none; }
 .plan .name { font-size: 12px; color: var(--text); font-weight: 600; }
 .plan .detail { font-size: 11px; color: var(--muted); margin-top: 3px; }
 .plan .price { font-size: 14px; font-weight: 700; color: var(--amber); white-space: nowrap; }
@@ -156,12 +157,12 @@ button:active { filter: brightness(.95); }
   </form>
 
   <div class="plans">
-    <h3>Available plans</h3>
+    <h3>No plan yet? Choose one</h3>
     <div class="plan-grid" id="plan-grid">
-      <div class="plan"><div><div class="name">Trial</div><div class="detail">30 min · 2 Mbps</div></div><div class="price">Free</div></div>
-      <div class="plan"><div><div class="name">Hourly</div><div class="detail">1 hr · 5 Mbps</div></div><div class="price">&#2547;20</div></div>
-      <div class="plan"><div><div class="name">Daily</div><div class="detail">24 hr · 10 Mbps</div></div><div class="price">&#2547;50</div></div>
-      <div class="plan"><div><div class="name">Weekly</div><div class="detail">7 days · 5 Mbps</div></div><div class="price">&#2547;200</div></div>
+      <a class="plan" href="https://hotzone-delta.vercel.app/pay?plan=trial&amp;ip=$clientip&amp;mac=$clientmac"><div><div class="name">Trial</div><div class="detail">30 min · 2 Mbps</div></div><div class="price">Free</div></a>
+      <a class="plan" href="https://hotzone-delta.vercel.app/pay?plan=hourly&amp;ip=$clientip&amp;mac=$clientmac"><div><div class="name">Hourly</div><div class="detail">1 hr · 5 Mbps</div></div><div class="price">&#2547;20</div></a>
+      <a class="plan" href="https://hotzone-delta.vercel.app/pay?plan=daily&amp;ip=$clientip&amp;mac=$clientmac"><div><div class="name">Daily</div><div class="detail">24 hr · 10 Mbps</div></div><div class="price">&#2547;50</div></a>
+      <a class="plan" href="https://hotzone-delta.vercel.app/pay?plan=weekly&amp;ip=$clientip&amp;mac=$clientmac"><div><div class="name">Weekly</div><div class="detail">7 days · 5 Mbps</div></div><div class="price">&#2547;200</div></a>
     </div>
   </div>
 
@@ -194,8 +195,10 @@ button:active { filter: brightness(.95); }
       var grid = document.getElementById('plan-grid');
       grid.innerHTML = '';
       plans.filter(function (p) { return p.active !== 0; }).forEach(function (p) {
-        var el = document.createElement('div');
+        var el = document.createElement('a');
         el.className = 'plan';
+        // same device details as the "buy online" link below
+        el.href = 'https://hotzone-delta.vercel.app/pay?plan=' + encodeURIComponent(p.id) + '&' + document.querySelector('.buy a').search.slice(1);
         var left = document.createElement('div');
         var name = document.createElement('div');
         name.className = 'name';

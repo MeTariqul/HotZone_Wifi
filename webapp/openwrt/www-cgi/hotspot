@@ -145,19 +145,16 @@ do_active() {
 # --- kick -----------------------------------------------------------------
 
 do_kick() {
-    local code="$1"
+    local code="$1" mac
     [ -n "$code" ] || fail "code required"
-    if [ ! -x "$NDSCTL" ] && ! command -v "$NDSCTL" >/dev/null 2>&1; then
-        fail "ndsctl not available"
-    fi
-    if "$NDSCTL" kick "$code" >/dev/null 2>&1; then
-        if [ -f "$VOUCHER_LOG" ]; then
-            sed -i "/^$code /d" "$VOUCHER_LOG" 2>/dev/null || true
-        fi
-        respond "{\"success\":true}"
-    else
-        fail "kick failed for $code"
-    fi
+    command -v "$NDSCTL" >/dev/null 2>&1 || fail "ndsctl not available"
+    mac=$(awk -v c="$code" '$1==c {m=$2} END{print tolower(m)}' "$VOUCHER_LOG" 2>/dev/null)
+    case "$mac" in *:*) ;; *) fail "no connected device for $code" ;; esac
+    # remember it, so automatic login does not let it straight back in
+    echo "$mac" >> /tmp/hotzone.kicked
+    "$NDSCTL" deauth "$mac" >/dev/null 2>&1 || fail "kick failed for $code"
+    sed -i "/^$code /d" "$VOUCHER_LOG" 2>/dev/null
+    respond "{\"success\":true}"
 }
 
 # --- block / unblock ------------------------------------------------------

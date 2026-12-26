@@ -87,6 +87,9 @@ export default function HomePage() {
             <h1 className="text-xl font-bold tracking-tight text-slate-50">Hotspot</h1>
           </div>
           <nav className="flex items-center gap-4 text-sm">
+            <Link href="/account" className="text-slate-400 hover:text-cyan-300">
+              My plan
+            </Link>
             <a
               href="#plans"
               className="text-slate-400 hover:text-cyan-300 transition-colors"

@@ -170,6 +170,7 @@ async function runInit(): Promise<void> {
   await sql`ALTER TABLE vouchers ADD COLUMN IF NOT EXISTS expires_at INTEGER`;
   await sql`ALTER TABLE payments ADD COLUMN IF NOT EXISTS trx TEXT`;
   await sql`ALTER TABLE payments ADD COLUMN IF NOT EXISTS phone TEXT`;
+  await sql`ALTER TABLE payments ADD COLUMN IF NOT EXISTS mac TEXT`;
   await sql`CREATE TABLE IF NOT EXISTS attempts (who TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)`;
 
   const count = await sql`SELECT COUNT(*) as c FROM plans`;
@@ -239,6 +240,7 @@ export interface Payment {
   completed_at: number | null;
   trx?: string | null;
   phone?: string | null;
+  mac?: string | null;
 }
 
 export interface DiscountCode {
@@ -289,7 +291,7 @@ export async function getPlan(id: string): Promise<Plan | undefined> {
 export async function createPayment(
   planId: string,
   discountCode?: string,
-  proof: { trx?: string | null; phone?: string | null } = {}
+  proof: { trx?: string | null; phone?: string | null; mac?: string | null } = {}
 ): Promise<Payment> {
   await initDb();
   const sql = getSql();
@@ -330,8 +332,8 @@ export async function createPayment(
 
   const id = uuidv4();
   await sql`
-    INSERT INTO payments (id, plan_id, amount_bdt, discount_code, original_amount_bdt, created_at, trx, phone)
-    VALUES (${id}, ${planId}, ${amount}, ${appliedCode}, ${originalAmount}, ${now}, ${proof.trx || null}, ${proof.phone || null})
+    INSERT INTO payments (id, plan_id, amount_bdt, discount_code, original_amount_bdt, created_at, trx, phone, mac)
+    VALUES (${id}, ${planId}, ${amount}, ${appliedCode}, ${originalAmount}, ${now}, ${proof.trx || null}, ${proof.phone || null}, ${normalizeMac(proof.mac)})
   `;
   return {
     id,
@@ -365,8 +367,8 @@ export async function completePayment(paymentId: string): Promise<{ payment: Pay
 
   try {
     await sql`
-      INSERT INTO vouchers (code, plan_id, duration_seconds, download_kbps, upload_kbps, created_at, source, note)
-      VALUES (${code}, ${plan.id}, ${plan.duration_seconds}, ${plan.download_kbps}, ${plan.upload_kbps}, ${now}, 'payment', ${payment.discount_code})
+      INSERT INTO vouchers (code, plan_id, duration_seconds, download_kbps, upload_kbps, created_at, source, note, used_by_mac)
+      VALUES (${code}, ${plan.id}, ${plan.duration_seconds}, ${plan.download_kbps}, ${plan.upload_kbps}, ${now}, 'payment', ${payment.discount_code}, ${payment.mac || null})
     `;
   } catch (error) {
     await sql`UPDATE payments SET status = 'pending' WHERE id = ${paymentId}`;

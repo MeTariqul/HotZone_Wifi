@@ -47,3 +47,17 @@ export function passwordLines(rows: Array<{ code: string; used_by_mac: string | 
     .map(r => `keyid=${r.code.slice(0, 6)} ${normalizeMac(r.used_by_mac) || '00:00:00:00:00:00'} ${r.code}\n`)
     .join('');
 }
+
+/* "mac code" for devices that may be connected without typing; a running plan comes first. */
+export function subscriptionLines(rows: Array<{ code: string; used_by_mac: string | null }>): string {
+  return rows
+    .filter(r => normalizeMac(r.used_by_mac) && /^[1-9][0-9]{5}@[0-9]{4}$/.test(r.code))
+    .map(r => `${normalizeMac(r.used_by_mac)} ${r.code}\n`)
+    .join('');
+}
+
+export function planState(v: Usage, now: number): { state: 'not started' | 'active' | 'ended'; remaining: number } {
+  if (!v.used) return { state: 'not started', remaining: v.duration_seconds };
+  const left = (v.expires_at || (v.used_at || 0) + v.duration_seconds) - now;
+  return left > 0 ? { state: 'active', remaining: left } : { state: 'ended', remaining: 0 };
+}

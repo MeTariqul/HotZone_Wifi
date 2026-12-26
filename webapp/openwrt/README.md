@@ -205,7 +205,9 @@ scp openwrt/nodogsplash/binauth.sh root@192.168.1.1:/etc/nodogsplash/binauth.sh
 scp openwrt/nodogsplash/splash.html root@192.168.1.1:/etc/nodogsplash/htdocs/splash.html
 scp openwrt/hotspot-sync-daemon root@192.168.1.1:/usr/bin/hotspot-sync-daemon
 scp openwrt/hotspot-passwords.sh root@192.168.1.1:/usr/bin/hotspot-passwords
-ssh root@192.168.1.1 "chmod 755 /etc/nodogsplash/binauth.sh /usr/bin/hotspot-sync-daemon /usr/bin/hotspot-passwords; /etc/init.d/hotspot-sync restart; /etc/init.d/nodogsplash restart"
+scp openwrt/hotspot-autologin.sh root@192.168.1.1:/usr/bin/hotspot-autologin
+scp openwrt/www-cgi/hotspot root@192.168.1.1:/www/cgi-bin/hotspot
+ssh root@192.168.1.1 "chmod 755 /etc/nodogsplash/binauth.sh /usr/bin/hotspot-sync-daemon /usr/bin/hotspot-passwords /usr/bin/hotspot-autologin /www/cgi-bin/hotspot; /etc/init.d/hotspot-sync restart; /etc/init.d/nodogsplash restart"
 ```
 
 `hotspot.main.api_key` must equal the server's `SYNC_API_KEY`; the router needs it to lock a voucher to a device.
@@ -219,4 +221,13 @@ hotspot-passwords setup "a-signup-password"   # undo with: hotspot-passwords off
 
 The hotspot Wi-Fi becomes WPA2. New customers join with the signup password to buy; voucher holders can
 use their own `ID@token` as the Wi-Fi password. At most 300 live vouchers are loaded.
+
+## Plans on connect, automatic login, remote use
+
+A new device gets the login page by itself (the phone's captive-portal popup) with the plans on it.
+A device that bought a plan on the hotspot, or used a code before, is connected without typing anything
+(`hotspot-autologin`, checked every few seconds).
+
+From anywhere: customers see their time left at `/account`; the owner signs in at `/admin` to approve
+payments, see connected devices, and kick or block them.
 

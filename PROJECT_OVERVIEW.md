@@ -249,4 +249,7 @@ REQUEST_METHOD=GET QUERY_STRING=status HTTP_AUTHORIZATION="Bearer $SEC" sh /www/
   Voucher codes are `ID@token`; one voucher works on one device, time counts from first use, admin can reset the
   device. Optional per-voucher WPA2 passwords (`openwrt/hotspot-passwords.sh`, `/api/router/passwords`).
   Splash no longer handles the router secret; `/analytics` needs the admin login. Router parts untested on hardware.
+- 2026-12-26: Login page plan cards link to checkout; purchases are tied to the buying device and the router
+  connects subscribers by itself (`openwrt/hotspot-autologin.sh`, `/api/router/subscriptions`). Customers check
+  their plan at `/account`. Admin "kick" now uses `ndsctl deauth`. Router parts untested on hardware.
 

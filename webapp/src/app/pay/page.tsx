@@ -111,7 +111,7 @@ function PayContent() {
       const payRes = await fetch('/api/payments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ planId: plan.id, discountCode: appliedDiscount?.code, phone, trx }),
+        body: JSON.stringify({ planId: plan.id, discountCode: appliedDiscount?.code, phone, trx, mac: portalMac }),
       });
       const payData = await payRes.json();
       if (!payRes.ok) throw new Error(payData.error || 'Payment creation failed');
