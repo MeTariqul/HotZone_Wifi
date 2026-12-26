@@ -1,128 +1,58 @@
 #!/bin/sh
+# NoDogSplash asks this script whether a voucher may connect. The server decides, so that a voucher
+# stays with one device and only its remaining time is given.
 LOGFILE="/tmp/ndslog.log"
-VOUCHER_DB="/etc/nodogsplash/vouchers.json"
-API_BASE="https://hotzone-delta.vercel.app/api/vouchers/verify"
+BOUND="/etc/nodogsplash/bound.list"   # code mac ends download upload: used when the server is unreachable
+API_BASE=$(uci -q get hotspot.main.api_base)
+[ -n "$API_BASE" ] || API_BASE="https://hotzone-delta.vercel.app"
 
-log_msg() {
-    echo "$(date '+%Y-%m-%d %H:%M:%S') binauth: $1" >> "$LOGFILE"
-}
+log_msg() { echo "$(date '+%Y-%m-%d %H:%M:%S') binauth: $1" >> "$LOGFILE"; }
+deny() { log_msg "DENIED $1"; echo "0"; exit 1; }
+num() { echo "$1" | grep -o "\"$2\":[ ]*[0-9]*" | head -n1 | grep -o '[0-9]*$'; }
 
-extract_json_int() {
-    echo "$1" | grep -o "\"$2\":[ ]*[0-9]*" | grep -o '[0-9]*'
-}
+[ "$1" = "auth_client" ] || exit 0
+MAC=$(echo "$2" | tr 'A-F' 'a-f')
+IP="$3"
+# some NoDogSplash versions pass a user name here instead of the address
+case "$IP" in *.*.*.*) ;; *) IP=$(awk -v m="$MAC" 'tolower($4) == m {print $1; exit}' /proc/net/arp) ;; esac
+CODE=$(echo "$4" | sed 's/%40/@/g' | tr 'a-z' 'A-Z' | tr -d ' ')
 
-if [ "$1" = "auth_client" ]; then
-    CLIENT_MAC="$2"
-    CLIENT_IP="$3"
-    PASSWORD="$4"
-    VOUCHER_CODE=$(echo "$PASSWORD" | tr 'a-z' 'A-Z' | tr -d ' ')
+case "$CODE" in ''|*[!A-Z0-9@-]*) deny "malformed input from $MAC" ;; esac
+case "$MAC" in *[!0-9a-f:]*) deny "bad address" ;; esac
 
-    log_msg "Auth request from $CLIENT_MAC ($CLIENT_IP) voucher=$VOUCHER_CODE"
+RESPONSE=$(wget -q -O - --timeout=10 --header="Content-Type: application/json" --header="x-api-key: $(uci -q get hotspot.main.api_key)" \
+    --post-data="{\"code\":\"$CODE\",\"mac\":\"$MAC\"}" "$API_BASE/api/vouchers/verify" 2>/dev/null)
 
-    if [ -z "$VOUCHER_CODE" ]; then
-        log_msg "DENIED: Empty voucher"
-        echo "0"
-        exit 1
-    fi
-    # Validate code format before any grep/sed use: letters, digits, hyphen only
-    case "$VOUCHER_CODE" in
-        *[!A-Z0-9-]*)
-            log_msg "DENIED: Malformed voucher input"
-            echo "0"
-            exit 1
-            ;;
-    esac
-
-    DURATION=""
-    DL=""
-    UL=""
-    PLAN=""
-
-    # Check local cache first
-    if [ -f "$VOUCHER_DB" ]; then
-        VOUCHER_LINE=$(grep "\"$VOUCHER_CODE\"" "$VOUCHER_DB" 2>/dev/null)
-        if [ -n "$VOUCHER_LINE" ]; then
-            if ! echo "$VOUCHER_LINE" | grep -q '"used":true\|"used": true'; then
-                DURATION=$(extract_json_int "$VOUCHER_LINE" "duration")
-                DL=$(extract_json_int "$VOUCHER_LINE" "dl")
-                UL=$(extract_json_int "$VOUCHER_LINE" "ul")
-                log_msg "Found locally: duration=$DURATION dl=$DL ul=$UL"
-            fi
-        fi
-    fi
-
-    # Fallback: check Vercel API
-    if [ -z "$DURATION" ]; then
-        API_RESPONSE=$(wget -q -O - --timeout=10 --header="Content-Type: application/json" --post-data="{\"code\":\"$VOUCHER_CODE\"}" "$API_BASE" 2>/dev/null)
-        if [ -n "$API_RESPONSE" ]; then
-            if echo "$API_RESPONSE" | grep -q '"valid":true\|"valid": true'; then
-                DURATION=$(extract_json_int "$API_RESPONSE" "duration")
-                DL=$(extract_json_int "$API_RESPONSE" "download")
-                UL=$(extract_json_int "$API_RESPONSE" "upload")
-                PLAN=$(echo "$API_RESPONSE" | grep -o '"plan":"[^"]*"' | cut -d'"' -f4)
-                log_msg "Found via Vercel API: plan=$PLAN duration=$DURATION dl=$DL ul=$UL"
-
-                # Cache locally
-                if [ ! -f "$VOUCHER_DB" ]; then
-                    echo "{}" > "$VOUCHER_DB"
-                fi
-                sed -i '$ s/}/,/' "$VOUCHER_DB"
-                echo "  \"$VOUCHER_CODE\": {\"plan\": \"$PLAN\", \"duration\": $DURATION, \"dl\": $DL, \"ul\": $UL, \"used\": false}" >> "$VOUCHER_DB"
-                echo "}" >> "$VOUCHER_DB"
-            else
-                log_msg "Vercel says invalid: $API_RESPONSE"
-            fi
-        else
-            log_msg "WARN: Vercel API unreachable"
-        fi
-    fi
-
-    if [ -z "$DURATION" ]; then
-        log_msg "DENIED: Invalid voucher $VOUCHER_CODE"
-        echo "0"
-        exit 1
-    fi
-
-    # Mark as used
-    TIMESTAMP=$(date +%s)
-    MAC_LOWER=$(echo "$CLIENT_MAC" | tr 'A-Z' 'a-z')
-    if [ -f "$VOUCHER_DB" ]; then
-        sed -i "s/\"$VOUCHER_CODE\".*\"used\": false/\"$VOUCHER_CODE\": {\"plan\": \"used\", \"duration\": $DURATION, \"dl\": $DL, \"ul\": $UL, \"used\": true, \"used_by\": \"$MAC_LOWER\", \"used_at\": $TIMESTAMP/" "$VOUCHER_DB" 2>/dev/null
-    fi
-
-    log_msg "ACCEPTED: $VOUCHER_CODE for $CLIENT_MAC duration=${DURATION}s dl=${DL}kbps ul=${UL}kbps"
-
-    # Enforce plan bandwidth: shape this client to the voucher's dl/ul (tc via local CGI).
-    # Internet is distributed only by the purchased plan — fail closed on error.
-    SECRET=""
-    [ -f /etc/hotspot.secret ] && \
-        SECRET=$(grep '^ROUTER_SECRET=' /etc/hotspot.secret | head -n1 | cut -d= -f2- | tr -d '\r\n')
-    if [ -n "$SECRET" ] && [ -n "$DL" ] && [ -n "$UL" ]; then
-        body=$(printf '{"code":"%s","ip":"%s","mac":"%s","duration":%s,"download":%s,"upload":%s}' \
-            "$VOUCHER_CODE" "$CLIENT_IP" "$CLIENT_MAC" "$DURATION" "$DL" "$UL")
-        clen=$(printf '%s' "$body" | wc -c)
-        clen=$(echo "$clen" | tr -d ' ')
-        if printf '%s' "$body" | REQUEST_METHOD=POST QUERY_STRING='action=authorize' \
-            CONTENT_LENGTH="$clen" HTTP_AUTHORIZATION="Bearer $SECRET" \
-            sh /www/cgi-bin/hotspot 2>/dev/null | grep -q '"success":true'; then
-            log_msg "QOS: plan limits applied for $CLIENT_IP dl=${DL} ul=${UL}"
-        else
-            log_msg "WARN: plan QoS apply failed for $CLIENT_IP"
-        fi
-    fi
-
-    echo "$DURATION $UL $DL"
-    exit 0
+if echo "$RESPONSE" | grep -q '"valid":[ ]*true'; then
+    DURATION=$(num "$RESPONSE" duration)
+    DL=$(num "$RESPONSE" download)
+    UL=$(num "$RESPONSE" upload)
+    [ -n "$DURATION" ] && [ -n "$DL" ] && [ -n "$UL" ] || deny "$MAC: bad answer"
+    [ -f "$BOUND" ] && sed -i "/^$CODE /d" "$BOUND"
+    echo "$CODE $MAC $(($(date +%s) + DURATION)) $DL $UL" >> "$BOUND"
+elif [ -z "$RESPONSE" ] && [ -f "$BOUND" ] && ! wget -q -O /dev/null --timeout=10 "$API_BASE/api/plans" 2>/dev/null; then
+    # server unreachable: only the device that already used this voucher, only for the time left
+    LINE=$(grep "^$CODE $MAC " "$BOUND" | head -n1)
+    [ -n "$LINE" ] || deny "$MAC: server unreachable or voucher refused"
+    set -- $LINE
+    DURATION=$(($3 - $(date +%s)))
+    DL=$4
+    UL=$5
+    [ "$DURATION" -gt 0 ] || deny "$MAC: voucher ended"
+else
+    deny "$MAC: voucher refused"
 fi
 
-if [ "$1" = "client_deauth" ] || [ "$1" = "idle_deauth" ] || [ "$1" = "timeout_deauth" ] || [ "$1" = "shutdown_deauth" ]; then
-    log_msg "Deauth $1: $2 bytes_in=$3 bytes_out=$4"
-    exit 0
+log_msg "ACCEPTED $MAC for ${DURATION}s"
+
+# speed limit for this client, applied by the local control script
+SECRET=""
+[ -f /etc/hotspot.secret ] && SECRET=$(grep '^ROUTER_SECRET=' /etc/hotspot.secret | head -n1 | cut -d= -f2- | tr -d '\r\n')
+if [ -n "$SECRET" ]; then
+    body=$(printf '{"code":"%s","ip":"%s","mac":"%s","duration":%s,"download":%s,"upload":%s}' "$CODE" "$IP" "$MAC" "$DURATION" "$DL" "$UL")
+    printf '%s' "$body" | REQUEST_METHOD=POST QUERY_STRING='action=authorize' CONTENT_LENGTH=$(printf '%s' "$body" | wc -c) \
+        HTTP_AUTHORIZATION="Bearer $SECRET" sh /www/cgi-bin/hotspot 2>/dev/null | grep -q '"success":true' || log_msg "WARN speed limit not applied for $IP"
 fi
 
-if [ "$1" = "ndsctl_auth" ] || [ "$1" = "ndsctl_deauth" ]; then
-    log_msg "NDSCTL $1: $2"
-    exit 0
-fi
-
+echo "$DURATION $UL $DL"
 exit 0

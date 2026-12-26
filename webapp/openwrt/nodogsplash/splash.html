@@ -149,7 +149,7 @@ button:active { filter: brightness(.95); }
     <input type="hidden" name="tok" value="$tok">
     <input type="hidden" name="redir" value="$redir">
     <label for="voucher">Voucher code</label>
-    <input type="text" id="voucher" name="password" placeholder="T-XXXX-XXXX"
+    <input type="text" id="voucher" name="password" placeholder="123456@7890"
            maxlength="15" required autocomplete="off" autocorrect="off"
            autocapitalize="characters" spellcheck="false">
     <button type="submit">Connect</button>
@@ -175,10 +175,7 @@ button:active { filter: brightness(.95); }
 (function () {
   var input = document.getElementById('voucher');
   input.addEventListener('input', function () {
-    var v = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (v.length > 2 && v.length <= 7) v = v.slice(0, 2) + '-' + v.slice(2);
-    if (v.length > 7) v = v.slice(0, 7) + '-' + v.slice(7, 11);
-    input.value = v.slice(0, 13);
+    input.value = input.value.toUpperCase().replace(/[^A-Z0-9@-]/g, '');
   });
 
   function fmtDuration(s) {

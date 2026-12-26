@@ -1,5 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { verifySessionToken, SESSION_COOKIE } from '@/lib/auth';
 import { PageShell } from '@/components/ui';
 
 export const metadata: Metadata = {
@@ -38,6 +41,8 @@ async function getOverview() {
 }
 
 export default async function AnalyticsPage() {
+  // sales figures are for the owner only
+  if (!(await verifySessionToken((await cookies()).get(SESSION_COOKIE)?.value))) redirect('/admin');
   const { stats, planRows, overall } = await getOverview();
   const avgTicket =
     stats.totalPayments > 0

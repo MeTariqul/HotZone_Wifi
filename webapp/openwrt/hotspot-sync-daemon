@@ -264,6 +264,11 @@ while true; do
         sync_vouchers
         last_voucher_sync=$now
     fi
+    # personal Wi-Fi passwords, once switched on with "hotspot-passwords setup"
+    if [ "$(uci -q get hotspot.main.wifi_passwords)" = "1" ] && [ $((now - ${last_password_sync:-0})) -ge 15 ]; then
+        /usr/bin/hotspot-passwords || log "Could not update Wi-Fi passwords"
+        last_password_sync=$now
+    fi
 
     push_status_and_commands
     # If commands ran this cycle, flush their acks right away instead of

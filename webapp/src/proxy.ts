@@ -14,6 +14,7 @@ const PUBLIC_API = new Set([
   '/api/auth/check',
   '/api/discount-codes/validate',
   '/api/router/sync',
+  '/api/router/passwords',
 ]);
 
 const PROTECTED_PREFIXES = ['/api/vouchers', '/api/router', '/api/admin'];

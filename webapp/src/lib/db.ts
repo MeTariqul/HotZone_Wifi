@@ -1,5 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 import { v4 as uuidv4 } from 'uuid';
+import { generateLogin } from './voucher-code';
+import { decide, normalizeMac, type Device } from './voucher-rules';
 
 function getSql() {
   const url = process.env.DATABASE_URL;
@@ -165,6 +167,11 @@ async function runInit(): Promise<void> {
     );
   `;
 
+  await sql`ALTER TABLE vouchers ADD COLUMN IF NOT EXISTS expires_at INTEGER`;
+  await sql`ALTER TABLE payments ADD COLUMN IF NOT EXISTS trx TEXT`;
+  await sql`ALTER TABLE payments ADD COLUMN IF NOT EXISTS phone TEXT`;
+  await sql`CREATE TABLE IF NOT EXISTS attempts (who TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)`;
+
   const count = await sql`SELECT COUNT(*) as c FROM plans`;
   if (Number(count[0].c) === 0) {
     await sql`
@@ -217,6 +224,7 @@ export interface Voucher {
   source: string;
   note: string | null;
   device_id: string | null;
+  expires_at?: number | null;
 }
 
 export interface Payment {
@@ -229,6 +237,8 @@ export interface Payment {
   original_amount_bdt: number | null;
   created_at: number;
   completed_at: number | null;
+  trx?: string | null;
+  phone?: string | null;
 }
 
 export interface DiscountCode {
@@ -243,17 +253,15 @@ export interface DiscountCode {
   created_at: number;
 }
 
-export function generateVoucherCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const segments = [];
-  for (let s = 0; s < 2; s++) {
-    let seg = '';
-    for (let i = 0; i < 4; i++) {
-      seg += chars[Math.floor(Math.random() * chars.length)];
-    }
-    segments.push(seg);
+/* A new "ID@token" whose ID no other voucher has. */
+async function newLogin(): Promise<string> {
+  const sql = getSql();
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const code = generateLogin();
+    const clash = await sql`SELECT 1 FROM vouchers WHERE code LIKE ${code.slice(0, 7) + '%'}`;
+    if (clash.length === 0) return code;
   }
-  return `T-${segments[0]}-${segments[1]}`;
+  throw new Error('Could not make a voucher code');
 }
 
 export function generateDiscountCode(): string {
@@ -278,7 +286,11 @@ export async function getPlan(id: string): Promise<Plan | undefined> {
   return result[0] as Plan | undefined;
 }
 
-export async function createPayment(planId: string, discountCode?: string): Promise<Payment> {
+export async function createPayment(
+  planId: string,
+  discountCode?: string,
+  proof: { trx?: string | null; phone?: string | null } = {}
+): Promise<Payment> {
   await initDb();
   const sql = getSql();
   const plan = await getPlan(planId);
@@ -318,8 +330,8 @@ export async function createPayment(planId: string, discountCode?: string): Prom
 
   const id = uuidv4();
   await sql`
-    INSERT INTO payments (id, plan_id, amount_bdt, discount_code, original_amount_bdt, created_at)
-    VALUES (${id}, ${planId}, ${amount}, ${appliedCode}, ${originalAmount}, ${now})
+    INSERT INTO payments (id, plan_id, amount_bdt, discount_code, original_amount_bdt, created_at, trx, phone)
+    VALUES (${id}, ${planId}, ${amount}, ${appliedCode}, ${originalAmount}, ${now}, ${proof.trx || null}, ${proof.phone || null})
   `;
   return {
     id,
@@ -345,13 +357,21 @@ export async function completePayment(paymentId: string): Promise<{ payment: Pay
   const plan = await getPlan(payment.plan_id);
   if (!plan) throw new Error('Plan not found');
 
-  const code = generateVoucherCode();
+  const code = await newLogin();
   const now = Math.floor(Date.now() / 1000);
 
-  await sql`
-    INSERT INTO vouchers (code, plan_id, duration_seconds, download_kbps, upload_kbps, created_at, source, note)
-    VALUES (${code}, ${plan.id}, ${plan.duration_seconds}, ${plan.download_kbps}, ${plan.upload_kbps}, ${now}, 'payment', ${payment.discount_code})
-  `;
+  const claimed = await sql`UPDATE payments SET status = 'issuing' WHERE id = ${paymentId} AND status = 'pending' RETURNING id`;
+  if (claimed.length === 0) throw new Error('Payment already processed');
+
+  try {
+    await sql`
+      INSERT INTO vouchers (code, plan_id, duration_seconds, download_kbps, upload_kbps, created_at, source, note)
+      VALUES (${code}, ${plan.id}, ${plan.duration_seconds}, ${plan.download_kbps}, ${plan.upload_kbps}, ${now}, 'payment', ${payment.discount_code})
+    `;
+  } catch (error) {
+    await sql`UPDATE payments SET status = 'pending' WHERE id = ${paymentId}`;
+    throw error;
+  }
 
   await sql`
     UPDATE payments SET status = 'completed', voucher_code = ${code}, completed_at = ${now} WHERE id = ${paymentId}
@@ -548,12 +568,7 @@ export async function createFreeVouchers(
   const created: Voucher[] = [];
 
   for (let i = 0; i < count; i++) {
-    let code = generateVoucherCode();
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const clash = await sql`SELECT 1 FROM vouchers WHERE code = ${code}`;
-      if (clash.length === 0) break;
-      code = generateVoucherCode();
-    }
+    const code = await newLogin();
 
     await sql`
       INSERT INTO vouchers (code, plan_id, duration_seconds, download_kbps, upload_kbps, created_at, source, note)
@@ -951,33 +966,105 @@ export async function upsertDevice(
 }
 
 /**
- * Marks a voucher redeemed on its first authorize (analytics + device binding).
- * Subsequent re-redeems are allowed and do not change the original binding.
+ * Uses a voucher on a device. The first use starts its time and ties it to that device;
+ * the answer says how much time is left.
  */
-export async function redeemVoucher(
+export async function claimVoucher(
   code: string,
-  info: { mac?: string | null; deviceId?: string | null } = {}
-): Promise<'redeemed' | 'already' | 'missing'> {
+  device: Device
+): Promise<{ ok: true; voucher: Voucher; remaining: number } | { ok: false; error: string }> {
   await initDb();
   const sql = getSql();
+  const voucher = await getVoucher(code);
+  if (!voucher) return { ok: false, error: 'Voucher not found' };
   const now = Math.floor(Date.now() / 1000);
+  const decision = decide(voucher, device, now);
+  if (!decision.ok) return decision;
+
+  const mac = normalizeMac(device.mac);
+  // the old MAC in the condition stops two devices claiming it at the same moment
   const updated = await sql`
     UPDATE vouchers
     SET used = 1,
-        used_by_mac = COALESCE(${info.mac || null}, used_by_mac),
-        used_at = ${now},
-        device_id = COALESCE(${info.deviceId || null}, device_id)
-    WHERE code = ${code} AND used = 0
+        used_by_mac = COALESCE(${mac}, used_by_mac),
+        used_at = COALESCE(used_at, ${now}),
+        expires_at = ${decision.expiresAt},
+        device_id = COALESCE(device_id, ${device.deviceId || null})
+    WHERE code = ${code} AND used_by_mac IS NOT DISTINCT FROM ${voucher.used_by_mac}
     RETURNING code
   `;
-  if (updated.length > 0) {
-    if (info.deviceId) {
-      await sql`
-        UPDATE devices SET redeem_count = redeem_count + 1 WHERE id = ${info.deviceId}
-      `;
-    }
-    return 'redeemed';
+  if (updated.length === 0) return { ok: false, error: 'This voucher was just used on another device' };
+  if (!voucher.used && device.deviceId) {
+    await sql`UPDATE devices SET redeem_count = redeem_count + 1 WHERE id = ${device.deviceId}`;
   }
-  const exists = await sql`SELECT 1 as x FROM vouchers WHERE code = ${code}`;
-  return exists.length > 0 ? 'already' : 'missing';
+  return { ok: true, voucher, remaining: decision.remaining };
 }
+
+export async function resetDevice(code: string): Promise<boolean> {
+  await initDb();
+  const sql = getSql();
+  const rows = await sql`UPDATE vouchers SET used_by_mac = NULL, device_id = NULL WHERE code = ${code} RETURNING code`;
+  return rows.length > 0;
+}
+
+/* Vouchers that may still join the Wi-Fi. hostapd gets slow with very long lists, so the number is capped. */
+export async function activeLogins(): Promise<Array<{ code: string; used_by_mac: string | null }>> {
+  await initDb();
+  const sql = getSql();
+  const now = Math.floor(Date.now() / 1000);
+  return (await sql`
+    SELECT code, used_by_mac FROM vouchers
+    WHERE code LIKE '%@%' AND (used = 0 OR COALESCE(expires_at, used_at + duration_seconds) > ${now})
+    ORDER BY used DESC, created_at DESC
+    LIMIT 300
+  `) as Array<{ code: string; used_by_mac: string | null }>;
+}
+
+export async function getPayment(id: string): Promise<Payment | undefined> {
+  await initDb();
+  const sql = getSql();
+  return (await sql`SELECT * FROM payments WHERE id = ${id}`)[0] as Payment | undefined;
+}
+
+export async function listPendingPayments(): Promise<Payment[]> {
+  await initDb();
+  const sql = getSql();
+  return (await sql`SELECT * FROM payments WHERE status = 'pending' AND amount_bdt > 0 ORDER BY created_at DESC LIMIT 100`) as Payment[];
+}
+
+export async function rejectPayment(id: string): Promise<boolean> {
+  await initDb();
+  const sql = getSql();
+  const rows = await sql`UPDATE payments SET status = 'rejected' WHERE id = ${id} AND status = 'pending' RETURNING discount_code`;
+  if (rows.length === 0) return false;
+  const discount = rows[0].discount_code as string | null;
+  if (discount) await sql`UPDATE discount_codes SET used_count = used_count - 1 WHERE code = ${discount} AND used_count > 0`;
+  return true;
+}
+
+export async function trxUsed(trx: string): Promise<boolean> {
+  await initDb();
+  const sql = getSql();
+  return (await sql`SELECT 1 FROM payments WHERE trx = ${trx} AND status <> 'rejected'`).length > 0;
+}
+
+/* Guessing codes is slowed down: 30 wrong tries from one address, then a ten minute wait. */
+export async function tooManyTries(who: string): Promise<boolean> {
+  await initDb();
+  const sql = getSql();
+  const now = Math.floor(Date.now() / 1000);
+  return (await sql`SELECT 1 FROM attempts WHERE who = ${who} AND n >= 30 AND until > ${now}`).length > 0;
+}
+
+export async function wrongTry(who: string): Promise<void> {
+  await initDb();
+  const sql = getSql();
+  const now = Math.floor(Date.now() / 1000);
+  await sql`
+    INSERT INTO attempts (who, n, until) VALUES (${who}, 1, ${now + 600})
+    ON CONFLICT (who) DO UPDATE SET
+      n = CASE WHEN attempts.until > ${now} THEN attempts.n + 1 ELSE 1 END,
+      until = CASE WHEN attempts.until > ${now} THEN attempts.until ELSE ${now + 600} END
+  `;
+}
+

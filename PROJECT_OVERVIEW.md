@@ -245,3 +245,8 @@ REQUEST_METHOD=GET QUERY_STRING=status HTTP_AUTHORIZATION="Bearer $SEC" sh /www/
 | 2026-09-23 | Initial overview created; Admin link removed from public `/` |
 | 2026-09-23 | Multi-router deployed to live router; CGI ARP + voucher-log field fixes |
 | 2026-09-22→23 | Neon migration, inverted control plane, admin auth, splash, NDS walled garden |
+- 2026-12-26: Paid orders stay pending until approved (Admin → Payments; buyer enters phone and transaction ID).
+  Voucher codes are `ID@token`; one voucher works on one device, time counts from first use, admin can reset the
+  device. Optional per-voucher WPA2 passwords (`openwrt/hotspot-passwords.sh`, `/api/router/passwords`).
+  Splash no longer handles the router secret; `/analytics` needs the admin login. Router parts untested on hardware.
+

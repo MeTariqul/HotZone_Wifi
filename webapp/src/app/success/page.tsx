@@ -9,7 +9,10 @@ type ApplyState = 'idle' | 'applying' | 'applied' | 'failed';
 
 function SuccessContent() {
   const searchParams = useSearchParams();
-  const code = searchParams.get('code') || '';
+  const order = searchParams.get('order') || '';
+  const [issued, setIssued] = useState('');
+  const [rejected, setRejected] = useState(false);
+  const code = searchParams.get('code') || issued;
   const plan = searchParams.get('plan') || '';
   const clientIp = searchParams.get('ip') || '';
   const clientMac = searchParams.get('mac') || '';
@@ -18,6 +21,17 @@ function SuccessContent() {
   const [applyState, setApplyState] = useState<ApplyState>('idle');
   const [applyError, setApplyError] = useState('');
   const applyStarted = useRef(false);
+
+  // a paid order: ask every few seconds whether the owner has approved it
+  useEffect(() => {
+    if (!order || code || rejected) return;
+    const id = setInterval(async () => {
+      const data = await fetch(`/api/payments?id=${encodeURIComponent(order)}`).then(r => r.json()).catch(() => null);
+      if (data?.code) setIssued(data.code);
+      if (data?.status === 'rejected') setRejected(true);
+    }, 5000);
+    return () => clearInterval(id);
+  }, [order, code, rejected]);
 
   const copyCode = async () => {
     try {
@@ -77,6 +91,31 @@ function SuccessContent() {
     `/splash?code=${encodeURIComponent(code)}&auto=1` +
     (clientIp ? `&ip=${encodeURIComponent(clientIp)}` : '') +
     (clientMac ? `&mac=${encodeURIComponent(clientMac)}` : '');
+
+  if (order && !code) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-5 py-10">
+        <div className="w-full max-w-md">
+          <Card>
+            <CardBody className="text-center space-y-4">
+              {rejected ? (
+                <Alert tone="danger">This payment could not be confirmed. Please contact the owner.</Alert>
+              ) : (
+                <>
+                  <Spinner />
+                  <h1 className="text-xl font-bold">Waiting for approval</h1>
+                  <p className="text-sm text-slate-400">
+                    Keep this page open. Your code appears here once the owner has checked your payment.
+                  </p>
+                  <p className="text-xs text-slate-500 break-all">Order {order}</p>
+                </>
+              )}
+            </CardBody>
+          </Card>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex items-center justify-center px-5 py-10">

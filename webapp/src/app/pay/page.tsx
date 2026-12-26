@@ -37,6 +37,8 @@ function PayContent() {
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
+  const [phone, setPhone] = useState('');
+  const [trx, setTrx] = useState('');
   const [discountInput, setDiscountInput] = useState('');
   const [appliedDiscount, setAppliedDiscount] = useState<{
     code: string;
@@ -101,7 +103,7 @@ function PayContent() {
 
   const amountToPay = appliedDiscount ? appliedDiscount.finalAmount : plan?.price_bdt ?? 0;
 
-  const completeCheckout = async (withDelay: boolean) => {
+  const completeCheckout = async () => {
     if (!plan) return;
     setProcessing(true);
     setError('');
@@ -109,16 +111,17 @@ function PayContent() {
       const payRes = await fetch('/api/payments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          planId: plan.id,
-          discountCode: appliedDiscount?.code,
-        }),
+        body: JSON.stringify({ planId: plan.id, discountCode: appliedDiscount?.code, phone, trx }),
       });
       const payData = await payRes.json();
       if (!payRes.ok) throw new Error(payData.error || 'Payment creation failed');
 
-      if (withDelay && payData.amount > 0) {
-        await new Promise(resolve => setTimeout(resolve, 1400));
+      const portal =
+        (portalIp ? `&ip=${encodeURIComponent(portalIp)}` : '') +
+        (portalMac ? `&mac=${encodeURIComponent(portalMac)}` : '');
+      if (payData.amount > 0) {
+        router.push(`/success?order=${encodeURIComponent(payData.paymentId)}&plan=${encodeURIComponent(plan.id)}${portal}`);
+        return;
       }
 
       const confirmRes = await fetch('/api/vouchers/generate', {
@@ -128,10 +131,6 @@ function PayContent() {
       });
       const confirmData = await confirmRes.json();
       if (!confirmRes.ok) throw new Error(confirmData.error || 'Voucher generation failed');
-
-      const portal =
-        (portalIp ? `&ip=${encodeURIComponent(portalIp)}` : '') +
-        (portalMac ? `&mac=${encodeURIComponent(portalMac)}` : '');
       router.push(
         `/success?code=${encodeURIComponent(confirmData.voucher.code)}&plan=${encodeURIComponent(confirmData.voucher.plan)}${portal}`
       );
@@ -215,7 +214,7 @@ function PayContent() {
               )}
               {plan && plan.price_bdt > 0 && amountToPay > 0 && (
                 <p className="text-xs text-slate-500 pt-1">
-                  Payment method: bKash / Nagad (demo — no real charge)
+                  Payment method: bKash / Nagad
                 </p>
               )}
               {amountToPay === 0 && plan && plan.price_bdt !== 0 && (
@@ -264,6 +263,20 @@ function PayContent() {
               </div>
             )}
 
+            {!free && (
+              <div className="space-y-3">
+                <p className="text-sm text-slate-300 whitespace-pre-line">
+                  {process.env.NEXT_PUBLIC_PAY_INSTRUCTIONS || 'Send the amount by bKash or Nagad, then enter your details.'}
+                </p>
+                <Field label="Your phone number">
+                  <Input value={phone} onChange={e => setPhone(e.target.value)} inputMode="tel" maxLength={16} />
+                </Field>
+                <Field label="Transaction ID">
+                  <Input value={trx} onChange={e => setTrx(e.target.value.toUpperCase())} autoComplete="off" maxLength={30} />
+                </Field>
+              </div>
+            )}
+
             {error && <Alert tone="danger">{error}</Alert>}
 
             <div className="space-y-3">
@@ -272,7 +285,7 @@ function PayContent() {
                 size="lg"
                 variant={free ? 'success' : 'primary'}
                 disabled={processing}
-                onClick={() => completeCheckout(!free)}
+                onClick={completeCheckout}
               >
                 {processing ? (
                   <>
@@ -281,11 +294,11 @@ function PayContent() {
                 ) : free ? (
                   'Get free voucher'
                 ) : (
-                  `Pay ৳${amountToPay} (demo)`
+                  `I have paid ৳${amountToPay}`
                 )}
               </Button>
               <p className="text-[11px] text-slate-600 text-center">
-                Demo checkout — no real payment is processed.
+                Your code appears once the owner has checked the payment.
               </p>
             </div>
           </CardBody>

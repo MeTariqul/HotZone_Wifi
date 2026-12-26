@@ -203,12 +203,92 @@ function LoginForm({ onSuccess }: { onSuccess: () => void }) {
   );
 }
 
+interface PendingPayment {
+  id: string;
+  plan_id: string;
+  amount_bdt: number;
+  phone: string | null;
+  trx: string | null;
+  created_at: number;
+}
+
+function PaymentsPanel({ onChange }: { onChange: () => void }) {
+  const [rows, setRows] = useState<PendingPayment[]>([]);
+  const [message, setMessage] = useState('');
+  const load = useCallback(() => {
+    fetch('/api/admin/payments')
+      .then(r => (r.ok ? r.json() : { payments: [] }))
+      .then(data => setRows(data.payments || []))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 5000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  const decide = async (paymentId: string, action: 'approve' | 'reject') => {
+    const res = await fetch('/api/admin/payments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paymentId, action }),
+    });
+    const data = await res.json().catch(() => ({}));
+    setMessage(!res.ok ? data.error || 'Failed' : data.code ? `Approved. Code ${data.code}` : 'Rejected');
+    load();
+    onChange();
+  };
+
+  return (
+    <Card className="overflow-hidden">
+      <CardHeader title="Payments waiting" description={message || 'Check each transaction ID in your payment app before approving.'} />
+      {rows.length === 0 ? (
+        <EmptyState title="Nothing is waiting" description="New orders appear here." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-[var(--border)] text-left text-[11px] uppercase tracking-wider text-[var(--muted)]">
+                <th className="px-4 py-3 font-medium">Plan</th>
+                <th className="px-4 py-3 font-medium">Amount</th>
+                <th className="px-4 py-3 font-medium">Phone</th>
+                <th className="px-4 py-3 font-medium">Transaction ID</th>
+                <th className="px-4 py-3 font-medium" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(p => (
+                <tr key={p.id} className="border-b border-[var(--border)]/60 last:border-0">
+                  <td className="px-4 py-3 capitalize">{p.plan_id}</td>
+                  <td className="px-4 py-3 tabular">৳{p.amount_bdt}</td>
+                  <td className="px-4 py-3 tabular">{p.phone || '–'}</td>
+                  <td className="px-4 py-3 font-mono">{p.trx || '–'}</td>
+                  <td className="px-4 py-3">
+                    <span className="flex gap-2 justify-end">
+                      <Button size="sm" onClick={() => decide(p.id, 'approve')}>
+                        Approve
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={() => decide(p.id, 'reject')}>
+                        Reject
+                      </Button>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 export default function AdminPage() {
   const [authState, setAuthState] = useState<'loading' | 'login' | 'authed'>('loading');
   const [vouchers, setVouchers] = useState<Voucher[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [activeTab, setActiveTab] = useState<
-    'vouchers' | 'generate' | 'discounts' | 'router' | 'routers' | 'audit'
+    'vouchers' | 'payments' | 'generate' | 'discounts' | 'router' | 'routers' | 'audit'
   >('vouchers');
   const [genPlan, setGenPlan] = useState('hourly');
   const [genCount, setGenCount] = useState(1);
@@ -608,6 +688,7 @@ export default function AdminPage() {
 
   const tabs = [
     { id: 'vouchers', label: 'Vouchers' },
+    { id: 'payments', label: 'Payments' },
     { id: 'generate', label: 'Generate' },
     { id: 'discounts', label: 'Discounts' },
     { id: 'routers', label: 'Routers' },
@@ -1264,6 +1345,8 @@ export default function AdminPage() {
           </div>
         )}
 
+        {activeTab === 'payments' && <PaymentsPanel onChange={fetchData} />}
+
         {activeTab === 'vouchers' && (
           <div>
             <div className="flex flex-wrap items-end gap-3 mb-4">
@@ -1330,6 +1413,7 @@ export default function AdminPage() {
                         <th className="px-4 py-3 font-medium">Duration</th>
                         <th className="px-4 py-3 font-medium">Speed</th>
                         <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 font-medium">Device</th>
                         <th className="px-4 py-3 font-medium">Created</th>
                       </tr>
                     </thead>
@@ -1350,6 +1434,30 @@ export default function AdminPage() {
                               <Badge tone="warning">Used</Badge>
                             ) : (
                               <Badge tone="success">Unused</Badge>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-slate-400 whitespace-nowrap">
+                            {v.used_by_mac ? (
+                              <span className="flex items-center gap-2">
+                                {v.used_by_mac}
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={async () => {
+                                    if (!confirm('Let another device use this voucher?')) return;
+                                    await fetch('/api/admin/vouchers/reset', {
+                                      method: 'POST',
+                                      headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify({ code: v.code }),
+                                    });
+                                    fetchData();
+                                  }}
+                                >
+                                  Reset
+                                </Button>
+                              </span>
+                            ) : (
+                              '–'
                             )}
                           </td>
                           <td className="px-4 py-3 text-slate-500">{formatTime(v.created_at)}</td>

@@ -190,3 +190,33 @@ uci set hotspot.main.api_base="https://your-app.vercel.app"
 uci set hotspot.qos.default_download="10240"
 uci commit hotspot
 ```
+
+## Voucher login, one-device lock and personal Wi-Fi passwords
+
+Each voucher is `ID@token` (for example `200001@3244`). The first device that uses it keeps it until
+the voucher ends; the owner can free it with **Reset** in Admin → Vouchers. Time runs from the first use.
+
+Paid orders wait in Admin → Payments until the owner has checked the transaction ID.
+
+After deploying the web app, update the router:
+
+```sh
+scp openwrt/nodogsplash/binauth.sh root@192.168.1.1:/etc/nodogsplash/binauth.sh
+scp openwrt/nodogsplash/splash.html root@192.168.1.1:/etc/nodogsplash/htdocs/splash.html
+scp openwrt/hotspot-sync-daemon root@192.168.1.1:/usr/bin/hotspot-sync-daemon
+scp openwrt/hotspot-passwords.sh root@192.168.1.1:/usr/bin/hotspot-passwords
+ssh root@192.168.1.1 "chmod 755 /etc/nodogsplash/binauth.sh /usr/bin/hotspot-sync-daemon /usr/bin/hotspot-passwords; /etc/init.d/hotspot-sync restart; /etc/init.d/nodogsplash restart"
+```
+
+`hotspot.main.api_key` must equal the server's `SYNC_API_KEY`; the router needs it to lock a voucher to a device.
+
+Personal Wi-Fi passwords are off until you run this **on the router** (not yet tried on real hardware;
+use a cable so you cannot lock yourself out):
+
+```sh
+hotspot-passwords setup "a-signup-password"   # undo with: hotspot-passwords off
+```
+
+The hotspot Wi-Fi becomes WPA2. New customers join with the signup password to buy; voucher holders can
+use their own `ID@token` as the Wi-Fi password. At most 300 live vouchers are loaded.
+

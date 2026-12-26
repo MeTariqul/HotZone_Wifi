@@ -32,8 +32,6 @@ function SplashContent() {
   const searchParams = useSearchParams();
   const clientIp = searchParams.get('ip') || '';
   const clientMac = searchParams.get('mac') || '';
-  const routerHost = searchParams.get('router') || '192.168.1.1';
-  const routerSecret = searchParams.get('secret') || '';
   const autoCode = searchParams.get('auto') === '1' ? searchParams.get('code') || '' : '';
 
   const [code, setCode] = useState('');
@@ -78,49 +76,28 @@ function SplashContent() {
           upload: data.upload,
         });
 
-        if (clientIp && routerSecret) {
-          try {
-            const authorizeUrl = `http://${routerHost}/cgi-bin/hotspot?authorize`;
-            await fetch(authorizeUrl, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${routerSecret}`,
-              },
-              body: JSON.stringify({
-                code: data.code,
-                ip: clientIp,
-                mac: clientMac,
-                duration: data.duration,
-                download: data.download,
-                upload: data.upload,
-              }),
-            });
-          } catch {
-            await fetch('/api/vouchers/authorize', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                code: data.code,
-                ip: clientIp,
-                mac: clientMac,
-              }),
-            });
-          }
-        } else if (clientIp) {
-          await fetch('/api/vouchers/authorize', {
+        // the server queues this for the router; no router secret ever reaches the customer
+        if (clientIp) {
+          const auth = await fetch('/api/vouchers/authorize', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              code: data.code,
-              ip: clientIp,
-              mac: clientMac,
-            }),
+            body: JSON.stringify({ code: data.code, ip: clientIp, mac: clientMac }),
           });
+          if (!auth.ok) {
+            const problem = await auth.json().catch(() => ({}));
+            setResult('error');
+            setMessage(problem.error || 'Could not connect this device');
+            setVerifying(false);
+            return;
+          }
         }
 
         setResult('success');
-        setMessage('Connected! You now have internet access.');
+        setMessage(
+          clientIp
+            ? 'Connected! You now have internet access.'
+            : 'This code is valid. Join the hotspot Wi-Fi and enter it on the login page.'
+        );
       } else {
         setResult('error');
         setMessage(data.error || 'Invalid voucher code');
@@ -235,8 +212,8 @@ function SplashContent() {
                 id="code"
                 type="text"
                 value={code}
-                onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))}
-                placeholder="T-XXXX-XXXX"
+                onChange={e => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9@-]/g, ''))}
+                placeholder="123456@7890"
                 className="w-full bg-slate-900/80 border border-slate-700 text-slate-100 rounded-lg px-3.5 py-3 text-lg font-mono tracking-widest uppercase text-center placeholder:text-slate-600 placeholder:tracking-normal placeholder:font-sans focus:border-cyan-500/60 focus:outline-none focus:ring-1 focus:ring-cyan-500/40"
                 autoComplete="off"
                 required

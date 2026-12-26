@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { completePayment } from '@/lib/db';
+import { completePayment, getPayment } from '@/lib/db';
 
 export async function POST(request: NextRequest) {
   try {
@@ -9,7 +9,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'paymentId is required' }, { status: 400 });
     }
 
-    const result = await completePayment(paymentId);
+    // Anyone can reach this address, so it only issues what costs nothing. Paid orders wait for the owner.
+    const payment = await getPayment(String(paymentId));
+    if (!payment) {
+      return NextResponse.json({ error: 'Payment not found' }, { status: 404 });
+    }
+    if (payment.amount_bdt > 0) {
+      return NextResponse.json({ error: 'This order is waiting for approval' }, { status: 403 });
+    }
+
+    const result = await completePayment(payment.id);
 
     return NextResponse.json({
       success: true,
